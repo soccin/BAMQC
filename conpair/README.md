@@ -14,6 +14,7 @@ repository: its NYGC license is single-user and academic only.
 ```
 bin/runConpairCohort.sh    entry point: checks the manifest, submits the jobs
 bin/conpairMarkers.sh      genome build -> Conpair marker files (sourced)
+bin/conpairContainer.sh    default Conpair container (sourced)
 bin/conpairPileup.sh       SLURM array task: GATK Pileup at the markers, one BAM
 bin/conpairAnalyze.sh      SLURM job: conpairCohort.py, then conpairReport.R
 bin/conpairCohort.py       concordance and contamination, in the container
@@ -96,7 +97,25 @@ anything is submitted. BAMs on different builds can be run together when
 they share the markers; each is piled up against its own FASTA.
 
 The container defaults to `$CONPAIR_SIF`, else
-`/home/soccin/Code/ConPair/conpair_v0.3.3.sif`. To pull it again:
+`/home/soccin/Code/ConPair/conpair_v0.3.3.sif` (set in
+`bin/conpairContainer.sh`). The job scripts take the same default, so a
+job resubmitted by hand needs no container argument:
+
+```
+sbatch -t 06:00:00 --partition cmobic_cpu bin/conpairAnalyze.sh OUTDIR
+```
+
+`runConpairCohort.sh` sets the analysis job's time limit from the number
+of samples N: 30 minutes plus 2N contamination jobs of 12 minutes each,
+spread over 8 CPUs, about 30 min + 3 min per sample. It picks the
+partition from that limit (`cpushort,cmobic_short` up to 2 hours,
+`cmobic_short` up to 3, else `cmobic_cpu`) unless `-p` is given, in
+which case the partition list must allow the limit. A WES cohort of 179
+samples needed about 4 hours for 214 contamination jobs (3-16 minutes
+each); the 2-hour limit used before ran out halfway. Set the same kind of
+limit when you resubmit the job by hand.
+
+To pull the container again:
 
 ```
 singularity pull conpair_v0.3.3.sif docker://cmopipeline/conpair:v0.3.3
@@ -259,9 +278,12 @@ Every page is US letter landscape, whatever the number of samples.
 1. **Overview.** Counts, QC levels and thresholds; a histogram of the
    identity of every pair, one row for pairs of the same individual
    (blue) and one for different individuals (green), with the areas where
-   a pair is flagged shaded and the flagged pairs labeled; the
-   contamination of every sample, one row per estimate type, with samples
-   at or above the warning threshold named.
+   a pair is flagged shaded and a triangle at each flagged pair. Each
+   row's title gives its number of flagged pairs; a row names its flagged
+   pairs when it has at most 5, and otherwise gives the number of flagged
+   pairs at each cluster of triangles. The contamination of every sample,
+   one row per estimate type, with the samples at or above the warning
+   threshold named when there are at most 20.
 2. **Flagged samples.** A table of every sample whose QC is not
    `PASS`, worst first, one line per flag, continued on more pages when
    needed. Left out when every sample passes.
@@ -271,14 +293,24 @@ Every page is US letter landscape, whatever the number of samples.
    only the samples whose QC is not `PASS` are named. The name of a
    sample that is not `PASS` ends in `(c)` for contamination at or above
    the warning threshold, `(m)` for an identity flag, or `(c, m)`.
-4. **One small matrix per individual**, 12 to a page, flagged ones first.
-   A tile holds the samples connected by the same individual label or by
-   an identity at or above the related threshold, so a mislabeled sample
-   appears next to both its labeled individual and its genotype match.
-   Each cell gives `concordanceHom` and, in parentheses,
-   `concordanceAll`; the row below gives each sample's contamination.
-   Tiles with more than 6 samples get a page of their own. Samples with
-   no other sample of their individual get no tile.
+4. **One small matrix (tile) per individual.** A tile holds the samples
+   connected by the same individual label or by an identity at or above
+   the related threshold, so a mislabeled sample appears next to both its
+   labeled individual and its genotype match. Each cell gives
+   `concordanceHom` and, in parentheses, `concordanceAll`; the row below
+   gives each sample's contamination. Flagged tiles (worst QC not `PASS`)
+   come first, on their own pages, with larger cells: their flagged pairs
+   are outlined, their flags are named under the title, and a last row
+   gives each sample's genotype group. In a tile of more than one
+   individual, the samples are grouped by individual, with lines between
+   the groups and each individual's name above and beside its samples;
+   sample names drop the part they share with their individual's name or
+   other samples. Column names are never turned on their side: they wrap
+   at `_`, `.` and `-`. All cells of flagged tiles are one size, and all
+   cells of PASS tiles another, so a tile takes the room its samples and
+   names need; the tiles flow across the page in rows, and a tile too
+   large for a page gets smaller cells. Samples with no other sample of
+   their individual get no tile.
 5. **Contamination per sample**, highest first, 100 to a page on a
    pseudo-log axis. The value used for QC is black: a filled circle
    for a paired estimate, an open circle for a single estimate (the
