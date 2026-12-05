@@ -105,6 +105,16 @@ job resubmitted by hand needs no container argument:
 sbatch -t 06:00:00 --partition cmobic_cpu bin/conpairAnalyze.sh OUTDIR
 ```
 
+`runConpairCohort.sh` sets the analysis job's time limit from the number
+of samples N: 30 minutes plus 2N contamination jobs of 12 minutes each,
+spread over 8 CPUs, about 30 min + 3 min per sample. It picks the
+partition from that limit (`cpushort,cmobic_short` up to 2 hours,
+`cmobic_short` up to 3, else `cmobic_cpu`) unless `-p` is given, in
+which case the partition list must allow the limit. A WES cohort of 179
+samples needed about 4 hours for 214 contamination jobs (3-16 minutes
+each); the 2-hour limit used before ran out halfway. Set the same kind of
+limit when you resubmit the job by hand.
+
 To pull the container again:
 
 ```
