@@ -489,8 +489,16 @@ qcOf <- summary |> select(sample, qc) |> deframe()
 ## Page 1: overview.
 ##
 ## Identity of every pair, one histogram row per kind of pair. The shaded
-## areas are where a pair of that kind is flagged.
+## areas are where a pair of that kind is flagged; a triangle marks each
+## flagged pair, and the row title gives their number. A row names its
+## flagged pairs only when it has at most PAIR_LABEL_MAX of them: they
+## mostly share one identity (near 100% or near 33%), where more names
+## than that overlap. A row with more gives instead the number of flagged
+## pairs in each cluster of triangles, a cluster being triangles less than
+## PAIR_CLUSTER_GAP percentage points apart.
 ##
+PAIR_LABEL_MAX <- 5
+PAIR_CLUSTER_GAP <- 5
 PAIR_CLASSES <- c("same individual", "different individuals", "unlabeled", "all pairs")
 ## Bar color by kind of pair. Red, orange and gold are left out so that no
 ## bar looks like a WARN or FAIL area.
@@ -504,11 +512,19 @@ identityPairs <- pairs |>
             sameIndividual ~ "same individual",
             .default = "different individuals"
         ),
-        class = fct(class, levels = PAIR_CLASSES)
+        class = fct(class, levels = PAIR_CLASSES),
+        flagged = status %in% names(STATUS_LEVEL)
     ) |>
-    add_count(class, name = "nClass") |>
-    mutate(panel = fct_reorder(as.character(glue("{class} ({scales::comma(nClass)} pairs)")),
-                               as.integer(class)))
+    group_by(class) |>
+    mutate(nClass = n(), nClassFlagged = sum(flagged)) |>
+    ungroup() |>
+    mutate(
+        flaggedText = if_else(nClassFlagged > 0,
+                              glue(", {scales::comma(nClassFlagged)} flagged"), ""),
+        panel = glue("{class} ({scales::comma(nClass)} pairs{flaggedText})") |>
+            as.character() |>
+            fct_reorder(as.integer(class))
+    )
 
 identityBins <- identityPairs |>
     filter(!is.na(identity)) |>
@@ -524,28 +540,54 @@ identityZones <- tribble(
     inner_join(identityPairs |> distinct(class, panel) |> mutate(class = as.character(class)),
                by = "class")
 
-LABELED_PAIRS <- 10
+identityMin <- floor(min(c(20, identityPairs$identity), na.rm = TRUE) / 10) * 10
+
+## The names stand in a column above their triangles, moved only up and
+## down so they cannot overlap: right-aligned left of a triangle in the
+## right half of the axis, left-aligned right of one in the left half.
 identityFlagged <- identityPairs |>
-    filter(status %in% names(STATUS_LEVEL)) |>
-    mutate(level = unname(STATUS_LEVEL[status])) |>
-    arrange(desc(match(level, QC_LEVELS)), desc(identity)) |>
-    mutate(label = if_else(row_number() <= LABELED_PAIRS, str_c(sampleA, " / ", sampleB), "")) |>
+    filter(flagged)
+nFlaggedPairs <- nrow(identityFlagged)
+identityLabeled <- identityFlagged |>
+    filter(nClassFlagged <= PAIR_LABEL_MAX) |>
+    mutate(
+        label = str_c(sampleA, " / ", sampleB),
+        rightHalf = identity > (identityMin + 100) / 2,
+        hjust = if_else(rightHalf, 1, 0),
+        nudgeX = if_else(rightHalf, -1.5, 1.5)
+    ) |>
     left_join(identityBins |> group_by(panel) |> summarize(panelMax = max(n)), by = "panel") |>
     mutate(panelMax = replace_na(panelMax, 1))
-nFlaggedPairs <- nrow(identityFlagged)
 
-identityMin <- floor(min(c(20, identityPairs$identity), na.rm = TRUE) / 10) * 10
+## In a row with too many to name: one count per cluster of triangles, set
+## beside the cluster as the names are.
+identityCounts <- identityFlagged |>
+    filter(nClassFlagged > PAIR_LABEL_MAX) |>
+    arrange(panel, identity) |>
+    group_by(panel) |>
+    mutate(cluster = cumsum(c(TRUE, diff(identity) >= PAIR_CLUSTER_GAP))) |>
+    group_by(panel, cluster) |>
+    summarize(identity = median(identity), n = n(), .groups = "drop") |>
+    mutate(
+        label = glue("{n} flagged {if_else(n == 1, 'pair', 'pairs')}"),
+        rightHalf = identity > (identityMin + 100) / 2,
+        hjust = if_else(rightHalf, 1, 0),
+        nudgeX = if_else(rightHalf, -1.5, 1.5)
+    ) |>
+    left_join(identityBins |> group_by(panel) |> summarize(panelMax = max(n)), by = "panel") |>
+    mutate(panelMax = replace_na(panelMax, 1))
+
 nLowMarkerPairs <- sum(is.na(identityPairs$identity))
 
 flaggedPairsText <- if (!hasIndividual) {
     "No individual labels, so no pair is flagged."
 } else if (nFlaggedPairs == 0) {
     "No flagged pairs."
-} else if (nFlaggedPairs <= LABELED_PAIRS) {
+} else if (nrow(identityLabeled) == nFlaggedPairs) {
     glue("{nFlaggedPairs} flagged pairs, each labeled at a triangle.")
 } else {
-    glue("{nFlaggedPairs} flagged pairs; the {LABELED_PAIRS} worst are labeled, ",
-         "all are in conpair_pairs.csv.")
+    glue("{nFlaggedPairs} flagged pairs. A row with more than {PAIR_LABEL_MAX} gives their ",
+         "number at the triangles instead of names; all are in conpair_pairs.csv.")
 }
 identitySubtitle <- str_c(
     "Identity: the larger of the pair's two homozygous-marker concordances. ",
@@ -568,10 +610,19 @@ identityPlot <- ggplot(identityBins, aes(bin, n)) +
                linewidth = 0.3, color = "grey40") +
     geom_point(data = identityFlagged, aes(identity, 0), inherit.aes = FALSE,
                shape = 25, fill = "grey15", color = "white", size = 2.5, stroke = 0.3) +
-    ggrepel::geom_text_repel(data = identityFlagged, aes(identity, 0, label = label),
+    ggrepel::geom_text_repel(data = identityLabeled,
+                             aes(identity, 0, label = label, hjust = hjust),
                              inherit.aes = FALSE, size = 2.3, min.segment.length = 0,
-                             nudge_y = 0.6 * identityFlagged$panelMax, direction = "x",
+                             nudge_x = identityLabeled$nudgeX,
+                             nudge_y = 0.6 * identityLabeled$panelMax, direction = "y",
                              max.overlaps = Inf, seed = 1) +
+    ggrepel::geom_label_repel(data = identityCounts,
+                              aes(identity, 0, label = label, hjust = hjust),
+                              inherit.aes = FALSE, size = 3, fontface = "bold",
+                              label.size = 0.3, fill = "white", min.segment.length = 0,
+                              nudge_x = identityCounts$nudgeX,
+                              nudge_y = 0.6 * identityCounts$panelMax, direction = "y",
+                              max.overlaps = Inf, seed = 1) +
     facet_wrap(~panel, ncol = 1, scales = "free_y") +
     scale_fill_manual(values = c(PAL_PASSFAIL[c("WARN", "FAIL")], PAIR_CLASS_COLORS),
                       breaks = c("WARN", "FAIL"), name = "flag") +
@@ -584,8 +635,13 @@ identityPlot <- ggplot(identityBins, aes(bin, n)) +
 
 ##
 ## Contamination of every sample as a strip, one row per estimate type,
-## points spread vertically so they do not overlap.
+## points spread vertically so they do not overlap. The samples at or above
+## the warning threshold are named only when there are at most
+## CONTAM_LABEL_MAX of them; more names than that overlap.
 ##
+CONTAM_LABEL_MAX <- 20
+nContaminated <- sum(summary$contamination >= contamWarn, na.rm = TRUE)
+nameContaminated <- nContaminated <= CONTAM_LABEL_MAX
 stripData <- summary |>
     filter(!is.na(contamination)) |>
     add_count(contaminationMethod, name = "nMethod") |>
@@ -594,7 +650,7 @@ stripData <- summary |>
         rowLabel = glue("{contaminationMethod} ({nMethod})"),
         y = rowIndex + vipor::offsetX(contamTransform$transform(contamination),
                                       x = rowIndex, width = 0.32),
-        label = if_else(contamination >= contamWarn, sample, "")
+        label = if_else(nameContaminated & contamination >= contamWarn, sample, "")
     )
 stripRows <- stripData |> distinct(rowIndex, rowLabel)
 nNoEstimate <- sum(is.na(summary$contamination))
@@ -612,7 +668,13 @@ stripPlot <- ggplot(stripData, aes(contamination, y)) +
         subtitle = str_c(
             "The value used for QC: the paired estimate when the sample has a partner, ",
             "else the single estimate.\n",
-            glue("Shaded: WARN from {contamWarn}%, FAIL from {contamFail}%; samples there are named."),
+            glue("Shaded: WARN from {contamWarn}%, FAIL from {contamFail}%; "),
+            if (nameContaminated) {
+                "samples there are named."
+            } else {
+                glue("{nContaminated} samples there, too many to name ",
+                     "(more than {CONTAM_LABEL_MAX}); all are on the flagged-samples page.")
+            },
             if (nNoEstimate > 0) glue(" {nNoEstimate} samples with no estimate are not shown.") else ""
         )
     ) +
