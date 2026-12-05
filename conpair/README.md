@@ -278,9 +278,12 @@ Every page is US letter landscape, whatever the number of samples.
 1. **Overview.** Counts, QC levels and thresholds; a histogram of the
    identity of every pair, one row for pairs of the same individual
    (blue) and one for different individuals (green), with the areas where
-   a pair is flagged shaded and the flagged pairs labeled; the
-   contamination of every sample, one row per estimate type, with samples
-   at or above the warning threshold named.
+   a pair is flagged shaded and a triangle at each flagged pair. Each
+   row's title gives its number of flagged pairs; a row names its flagged
+   pairs when it has at most 5, and otherwise gives the number of flagged
+   pairs at each cluster of triangles. The contamination of every sample,
+   one row per estimate type, with the samples at or above the warning
+   threshold named when there are at most 20.
 2. **Flagged samples.** A table of every sample whose QC is not
    `PASS`, worst first, one line per flag, continued on more pages when
    needed. Left out when every sample passes.
