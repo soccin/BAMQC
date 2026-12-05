@@ -58,7 +58,11 @@ Options:
                         /home/soccin/Code/ConPair/conpair_v0.3.3.sif
   -p, --partition LIST  SLURM partition(s) for all jobs. Default: the
                         #SBATCH value in each job script, and
-                        cpushort,cmobic_short for the status job.
+                        cpushort,cmobic_short for the status job. The
+                        analysis job's time limit grows with the cohort
+                        (about 30 min + 3 min per sample); by default its
+                        partition is picked to allow it, so a LIST given
+                        here must allow it too.
   -h, --help            Show this message and exit.
 
 The genome build of each BAM is read from its header
@@ -247,6 +251,26 @@ if [ -n "$PARTITION" ]; then
     export SLURMTOOLS_PARTITION=$PARTITION
 fi
 
+##
+## Time limit of the analysis job, from the cohort size. Contamination
+## dominates: at most 2N jobs (one per sample with a partner, one per
+## sample that is no one's partner), each up to about 12 minutes on one
+## CPU (WES, 2026-12: 3-16 min, mean 8.6). Plus 30 minutes for genotypes,
+## concordance and the report. The partition follows from the limit
+## unless -p was given.
+##
+ANALYZE_CPUS=8
+ANALYZE_MIN=$(( 30 + (2 * N * 12 + ANALYZE_CPUS - 1) / ANALYZE_CPUS ))
+if [ -n "$PARTITION" ]; then
+    ANALYZE_PARTITION=$PARTITION
+elif [ "$ANALYZE_MIN" -le 120 ]; then
+    ANALYZE_PARTITION=cpushort,cmobic_short
+elif [ "$ANALYZE_MIN" -le 180 ]; then
+    ANALYZE_PARTITION=cmobic_short
+else
+    ANALYZE_PARTITION=cmobic_cpu
+fi
+
 ## Starts the run (RUN_DIR) and records every sbatch below.
 # shellcheck source-path=SCRIPTDIR source=../../slurmTools/slurmTools.sh
 . "$SLURMTOOLS_DIR/slurmTools.sh" "$OUTDIR"
@@ -262,7 +286,9 @@ ANALYZE_JOB=$(sbatch --parsable \
     --dependency "afterok:$PILEUP_JOB" \
     --output "$RUN_DIR/conpairAnalyze.%j.out" \
     --export "ALL,SBATCH_SCRIPT_DIR=$SDIR" \
-    "${PARTITION_ARGS[@]}" \
+    --cpus-per-task "$ANALYZE_CPUS" \
+    --time "$ANALYZE_MIN" \
+    --partition "$ANALYZE_PARTITION" \
     "$SDIR/conpairAnalyze.sh" "$OUTDIR" "$CONTAINER")
 
 slurmFinish "$SDIR/conpairVerify.sh" "$OUTDIR" "$RUN_DIR/START"
@@ -278,7 +304,7 @@ cat <<EOF
   container  $CONTAINER
   output     $OUTDIR
   pileups    job $PILEUP_JOB (array 1-$N)
-  analysis   job $ANALYZE_JOB (after the pileups succeed)
+  analysis   job $ANALYZE_JOB (after the pileups succeed; $ANALYZE_MIN min on $ANALYZE_PARTITION)
   status     job $RUN_STATUS_JOBID (after all jobs end: checks them and the outputs)
   mail       ${RUN_MAIL:-none}
   run        $RUN_DIR

@@ -11,6 +11,10 @@
 ## also be resubmitted by hand, outside the run's record. CONTAINER is
 ## optional; the default comes from conpairContainer.sh.
 ##
+## runConpairCohort.sh overrides -c, -t and the partition, scaling -t with
+## the cohort size. The values below only apply to a resubmit by hand; give
+## a larger cohort more time (about 30 min + 3 min per sample).
+##
 
 set -euo pipefail
 
