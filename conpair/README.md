@@ -20,6 +20,7 @@ bin/conpairAnalyze.sh      SLURM job: conpairCohort.py, then conpairReport.R
 bin/conpairCohort.py       concordance and contamination, in the container
 bin/conpairReport.R        groups, flags, tables, PDF
 bin/conpairVerify.sh       output check, run by the status job
+bin/smapToConpairManifest.py  smap (Sarek) manifest -> conpair manifest
 tests/compareWithConpair.sh  checks one pair against Conpair's stock scripts
 VERSION
 ```
@@ -81,6 +82,23 @@ values are ignored. Columns, in any order:
 
 Without `individual` the samples are still grouped by genotype, but nothing
 can be flagged as a mismatch.
+
+### From an smap manifest
+
+`bin/smapToConpairManifest.py` (host `python3`, 3.9 or later) writes a
+manifest from an smap (Sarek mapping) manifest, a CSV with at least the
+columns `sample` and `patient`:
+
+```
+bin/smapToConpairManifest.py SMAP BAMDIR > conpair_manifest.csv
+```
+
+`individual` is the smap `patient`. Each sample's BAM is found by
+searching `BAMDIR` recursively for `<sample>.recal.bam`, else
+`<sample>.bam`; symlinked directories are not followed. It is an error
+when a sample has no BAM, more than one, or no index beside it, or when
+a sample ID is invalid or repeated. All errors are listed on stderr, and
+then nothing is written to stdout.
 
 The genome is never given. Each BAM's build is read from its header with
 `../bin/getGenomeBuildBAM.sh`, and the build selects the reference FASTA

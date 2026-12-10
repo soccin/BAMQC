@@ -94,6 +94,13 @@ conpair/bin/runConpairCohort.sh [-c FILE] [-p LIST] [-o OUTDIR] MANIFEST
 `OUTDIR` defaults to `./qc/conpair` and may not be under `/localscratch`
 or `/tmp`.
 
+Make a manifest from an smap (Sarek) manifest, finding each sample's BAM
+under BAMDIR (host `python3`, unlike `conpairCohort.py`):
+
+```
+conpair/bin/smapToConpairManifest.py SMAP BAMDIR > conpair_manifest.csv
+```
+
 Did the run finish, and did it succeed? Exit 0 OK, 1 FAILED, 2 RUNNING,
 3 no run found or sacct failed; `OUTDIR/RUNSTATUS.txt` holds the status
 job's run status:
